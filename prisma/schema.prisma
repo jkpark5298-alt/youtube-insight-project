@@ -1,0 +1,110 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Get a free hosted Postgres database in seconds: `npx create-db`
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id        String    @id @default(cuid())
+  email     String    @unique
+  name      String?
+  image     String?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  accounts  Account[]
+  sessions  Session[]
+  videos    Video[]
+}
+
+model Account {
+  id                String   @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+model Video {
+  id            String   @id @default(cuid())
+  userId        String
+  videoId       String
+  sourceUrl     String
+  channelId     String?
+  channelTitle  String?
+  title         String?
+  publishedAt   DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  transcript    Transcript?
+  summary       Summary?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, videoId])
+  @@index([userId, createdAt])
+}
+
+model Transcript {
+  id        String   @id @default(cuid())
+  videoPkId String   @unique
+  text      String
+  source    String   // captions | whisper
+  createdAt DateTime @default(now())
+
+  video Video @relation(fields: [videoPkId], references: [id], onDelete: Cascade)
+}
+
+model Summary {
+  id             String   @id @default(cuid())
+  videoPkId      String   @unique
+  language       String   @default("ko")
+  threeLines     String
+  keywordsJson   String   // JSON array
+  category       String   // knowledge | politics_news | other
+  outlineJson    String   // JSON sections
+  factCheckJson  String?  // JSON list of claims with sources/confidence
+  createdAt      DateTime @default(now())
+
+  video Video @relation(fields: [videoPkId], references: [id], onDelete: Cascade)
+}

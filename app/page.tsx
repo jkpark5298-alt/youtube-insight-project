@@ -1,45 +1,20 @@
 "use client";
 
 import { useMemo, useState } from "react";
-
-function extractYouTubeVideoId(url: string) {
-  try {
-    const parsed = new URL(url.trim());
-
-    if (
-      parsed.hostname === "www.youtube.com" ||
-      parsed.hostname === "youtube.com" ||
-      parsed.hostname === "m.youtube.com"
-    ) {
-      const videoId = parsed.searchParams.get("v");
-      if (videoId) return videoId;
-
-      if (parsed.pathname.startsWith("/shorts/")) {
-        return parsed.pathname.split("/shorts/")[1]?.split("/")[0] || null;
-      }
-
-      if (parsed.pathname.startsWith("/embed/")) {
-        return parsed.pathname.split("/embed/")[1]?.split("/")[0] || null;
-      }
-    }
-
-    if (parsed.hostname === "youtu.be") {
-      return parsed.pathname.replace("/", "").split("/")[0] || null;
-    }
-
-    return null;
-  } catch {
-    return null;
-  }
-}
+import { signIn, signOut, useSession } from "next-auth/react";
+import { extractYouTubeVideoId } from "@/lib/youtube";
 
 export default function HomePage() {
+  const { data: session, status } = useSession();
   const [menuOpen, setMenuOpen] = useState(false);
   const [youtubeUrl, setYoutubeUrl] = useState("");
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [submittedUrl, setSubmittedUrl] = useState("");
   const [videoId, setVideoId] = useState("");
+  const [summaryJson, setSummaryJson] = useState<any>(null);
+  const [reports, setReports] = useState<any[]>([]);
+  const [syncing, setSyncing] = useState(false);
 
   const previewEmbedUrl = useMemo(() => {
     if (!videoId) return "";
@@ -48,6 +23,7 @@ export default function HomePage() {
 
   const handleAnalyze = async () => {
     setError("");
+    setSummaryJson(null);
 
     if (!youtubeUrl.trim()) {
       setVideoId("");
@@ -65,13 +41,52 @@ export default function HomePage() {
       return;
     }
 
+    if (status !== "authenticated") {
+      setError("로그인 후 이용해주세요.");
+      return;
+    }
+
     setIsLoading(true);
+    try {
+      const resp = await fetch("/api/analyze/url", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ url: youtubeUrl.trim() }),
+      });
+      const json = await resp.json();
+      if (!resp.ok) {
+        setError(json?.message ?? json?.error ?? "분석 실패");
+        return;
+      }
 
-    await new Promise((resolve) => setTimeout(resolve, 1000));
+      setSubmittedUrl(youtubeUrl.trim());
+      setVideoId(extractedId);
+      setSummaryJson(json.summary);
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
-    setSubmittedUrl(youtubeUrl.trim());
-    setVideoId(extractedId);
-    setIsLoading(false);
+  const loadReports = async () => {
+    if (status !== "authenticated") return;
+    const resp = await fetch("/api/reports");
+    const json = await resp.json();
+    if (resp.ok) setReports(json.items ?? []);
+  };
+
+  const syncSubscriptions = async () => {
+    if (status !== "authenticated") return;
+    setSyncing(true);
+    try {
+      const resp = await fetch("/api/subscriptions/sync", { method: "POST" });
+      const json = await resp.json();
+      if (!resp.ok) throw new Error(json?.error ?? "sync failed");
+      await loadReports();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "sync failed");
+    } finally {
+      setSyncing(false);
+    }
   };
 
   return (
@@ -92,21 +107,67 @@ export default function HomePage() {
             <a href="#analyze" className="text-sm text-white/80 transition hover:text-white">
               분석하기
             </a>
+            <a href="#reports" className="text-sm text-white/80 transition hover:text-white">
+              리포트
+            </a>
           </nav>
 
-          <button
-            type="button"
-            className="inline-flex items-center justify-center rounded-lg border border-white/15 px-3 py-2 text-sm text-white md:hidden"
-            onClick={() => setMenuOpen((prev) => !prev)}
-            aria-label="모바일 메뉴 열기"
-          >
-            메뉴
-          </button>
+          <div className="flex items-center gap-2">
+            {status === "authenticated" ? (
+              <button
+                type="button"
+                className="hidden rounded-lg border border-white/15 px-3 py-2 text-sm text-white/90 hover:bg-white/5 md:inline-flex"
+                onClick={() => signOut()}
+              >
+                로그아웃
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="hidden rounded-lg bg-cyan-400 px-3 py-2 text-sm font-semibold text-slate-950 hover:bg-cyan-300 md:inline-flex"
+                onClick={() => signIn("google")}
+              >
+                Google 로그인
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="inline-flex items-center justify-center rounded-lg border border-white/15 px-3 py-2 text-sm text-white md:hidden"
+              onClick={() => setMenuOpen((prev) => !prev)}
+              aria-label="모바일 메뉴 열기"
+            >
+              메뉴
+            </button>
+          </div>
         </div>
 
         {menuOpen && (
           <div className="border-t border-white/10 bg-[#11172a] px-6 py-4 md:hidden">
             <div className="flex flex-col gap-4">
+              {status === "authenticated" ? (
+                <button
+                  type="button"
+                  className="text-left text-sm text-white/85"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    signOut();
+                  }}
+                >
+                  로그아웃
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="text-left text-sm text-white/85"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    signIn("google");
+                  }}
+                >
+                  Google 로그인
+                </button>
+              )}
               <a
                 href="#features"
                 className="text-sm text-white/85"
@@ -127,6 +188,13 @@ export default function HomePage() {
                 onClick={() => setMenuOpen(false)}
               >
                 분석하기
+              </a>
+              <a
+                href="#reports"
+                className="text-sm text-white/85"
+                onClick={() => setMenuOpen(false)}
+              >
+                리포트
               </a>
             </div>
           </div>
@@ -282,7 +350,7 @@ export default function HomePage() {
             </p>
             <h2 className="text-3xl font-bold md:text-4xl">유튜브 링크 분석</h2>
             <p className="mt-3 text-white/65">
-              유튜브 링크를 입력하면 유효성을 검사하고 영상 ID를 추출합니다.
+              로그인 후 유튜브 링크를 입력하면 캡션(자막) 기반 요약을 생성합니다.
             </p>
           </div>
 
@@ -332,10 +400,24 @@ export default function HomePage() {
                     <p className="mt-1 break-all text-white/90">{previewEmbedUrl}</p>
                   </div>
 
-                  <div className="rounded-xl border border-cyan-400/20 bg-cyan-400/10 p-4 text-cyan-100">
-                    현재는 1단계로 영상 링크 검증 + ID 추출까지 연결되어 있습니다.
-                    다음 단계에서 실제 분석 결과 UI와 기능을 확장합니다.
-                  </div>
+                  {summaryJson && (
+                    <div className="rounded-xl border border-cyan-400/20 bg-cyan-400/10 p-4 text-cyan-50">
+                      <p className="text-xs font-semibold text-cyan-200">3줄 요약</p>
+                      <p className="mt-2 whitespace-pre-line text-sm">
+                        {summaryJson.threeLines}
+                      </p>
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        {(summaryJson.keywords ?? []).slice(0, 12).map((k: string) => (
+                          <span
+                            key={k}
+                            className="rounded-full border border-white/10 bg-white/5 px-2 py-1 text-xs text-white/85"
+                          >
+                            {k}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -353,6 +435,83 @@ export default function HomePage() {
               </div>
             </div>
           )}
+        </div>
+      </section>
+
+      <section id="reports" className="mx-auto max-w-5xl px-6 pb-24">
+        <div className="rounded-3xl border border-white/10 bg-white/5 p-6 md:p-10">
+          <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
+            <div>
+              <p className="mb-2 text-sm font-semibold uppercase tracking-[0.2em] text-cyan-400">
+                Reports
+              </p>
+              <h2 className="text-2xl font-bold md:text-3xl">요약 리포트</h2>
+              <p className="mt-2 text-white/65">
+                구독 채널의 최신 영상(채널별 1개)을 가져와 요약합니다.
+              </p>
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={loadReports}
+                className="rounded-xl border border-white/15 px-4 py-2 text-sm text-white/90 hover:bg-white/5"
+                disabled={status !== "authenticated"}
+              >
+                목록 새로고침
+              </button>
+              <button
+                type="button"
+                onClick={syncSubscriptions}
+                className="rounded-xl bg-cyan-400 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-cyan-300 disabled:opacity-60"
+                disabled={status !== "authenticated" || syncing}
+              >
+                {syncing ? "구독 동기화 중..." : "구독 최신영상 요약"}
+              </button>
+            </div>
+          </div>
+
+          {status !== "authenticated" && (
+            <div className="mt-6 rounded-2xl border border-white/10 bg-[#0f172a] px-4 py-3 text-sm text-white/70">
+              리포트 기능은 로그인 후 사용 가능합니다.
+            </div>
+          )}
+
+          <div className="mt-8 grid gap-4">
+            {reports.length === 0 ? (
+              <div className="rounded-2xl border border-white/10 bg-[#0f172a] px-4 py-8 text-center text-sm text-white/60">
+                아직 리포트가 없습니다. “구독 최신영상 요약” 또는 URL 분석을 실행해보세요.
+              </div>
+            ) : (
+              reports.map((r) => (
+                <a
+                  key={r.id}
+                  href={r.sourceUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="rounded-2xl border border-white/10 bg-[#0f172a] p-4 hover:border-cyan-400/30"
+                >
+                  <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-white/90">
+                        {r.title ?? r.videoId}
+                      </p>
+                      <p className="mt-1 text-xs text-white/50">
+                        {r.channelTitle ?? "Unknown channel"}
+                      </p>
+                    </div>
+                    <span className="self-start rounded-full border border-white/10 bg-white/5 px-2 py-1 text-xs text-white/70">
+                      {r.summary?.category ?? "pending"}
+                    </span>
+                  </div>
+                  {r.summary?.threeLines && (
+                    <p className="mt-3 whitespace-pre-line text-sm text-white/70">
+                      {r.summary.threeLines}
+                    </p>
+                  )}
+                </a>
+              ))
+            )}
+          </div>
         </div>
       </section>
     </main>

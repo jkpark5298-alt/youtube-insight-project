@@ -10,3 +10,8 @@ pnpm-debug.log*
 .env*
 
 .vercel
+
+/app/generated/prisma
+
+*.db
+dev.db
